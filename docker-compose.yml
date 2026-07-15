@@ -1,0 +1,51 @@
+version: '3.8'
+
+services:
+  # 1. THE UI PLATFORM: can be stopped/started freely.
+  # Data is never lost while it's down — the collector buffers to disk.
+  openobserve:
+    image: public.ecr.aws/zinclabs/openobserve:latest
+    container_name: openobserve
+    ports:
+      - "5080:5080"
+    environment:
+      # Must contain upper + lower case, a digit, and a special character,
+      # or the container will crash-loop on startup.
+      ZO_ROOT_USER_EMAIL: admin@example.com
+      ZO_ROOT_USER_PASSWORD: AdminPassword123!
+    volumes:
+      - oo_data:/data
+    restart: unless-stopped
+
+  # 2. THE BUFFER: always running. Elysia talks to this, never to
+  # OpenObserve directly. Holds data on disk if OpenObserve is down,
+  # and replays it automatically once OpenObserve is back up.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: otel_buffer
+    user: "0:0"
+    restart: always
+    volumes:
+      - ./otel-config.yaml:/etc/otelcol-contrib/config.yaml
+      - otel_queue:/var/lib/otelcol/file_storage
+    ports:
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    depends_on:
+      - openobserve
+
+  # 3. THE APP: only ever talks to the collector.
+  app:
+    build: .
+    container_name: elysia-app
+    ports:
+      - "3000:3000"
+    environment:
+      OTEL_SERVICE_NAME: elysia-app
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
+    depends_on:
+      - otel-collector
+
+volumes:
+  oo_data:
+  otel_queue:
